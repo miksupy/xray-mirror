@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>X-Ray Mirror: Lift</title>
+<style>
+  :root { --bg:#090c13; --panel:#141926; --line:#262d42; --fg:#eef1f8; --dim:#8b95b2;
+          --accent:#7fd1ff; --ok:#57d98a; --warn:#ffc24b; --bad:#ff5d73; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; min-height:100%; background:var(--bg); color:var(--fg); font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  .wrap { display:flex; gap:20px; padding:20px; justify-content:center; align-items:flex-start; }
+  .stagecol { flex:1 1 auto; min-width:0; display:flex; justify-content:center; }
+  .stage { position:relative; width:min(100%, calc((100vh - 40px) * var(--ar, 1.7778))); aspect-ratio:var(--ar, 1.7778);
+           background:radial-gradient(ellipse at 50% 40%, #131a2b, #05070c 75%); border:1px solid var(--line); border-radius:16px; overflow:hidden; }
+  .stage video, .stage canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  .stage canvas { pointer-events:none; }
+  .stage.mirror video, .stage.mirror #gl { transform:scaleX(-1); }
+  #intro { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; text-align:center; padding:24px; }
+  #intro h2 { margin:0; font-size:30px; letter-spacing:.04em; font-weight:800; }
+  #intro p { margin:0; color:var(--dim); max-width:48ch; }
+  button { font:inherit; cursor:pointer; }
+  button.big { font-weight:700; font-size:17px; color:#06121c; background:var(--accent); border:0; border-radius:12px; padding:13px 22px; }
+  button.plain { font-size:14px; color:var(--fg); background:#0b0f18; border:1px solid var(--line); border-radius:9px; padding:9px 13px; }
+  button.plain:hover { border-color:var(--accent); } button:disabled { opacity:.55; cursor:default; }
+  #banner { position:absolute; left:50%; top:16px; transform:translateX(-50%); padding:9px 18px; border-radius:12px; font-weight:700; font-size:clamp(15px,2vw,24px);
+            background:rgba(9,12,19,.82); border:2px solid var(--line); text-align:center; max-width:90%; }
+  #banner.ok { border-color:var(--ok); } #banner.warn { border-color:var(--warn); color:var(--warn); } #banner.bad { border-color:var(--bad); color:var(--bad); }
+  aside { flex:0 0 340px; display:flex; flex-direction:column; gap:12px; }
+  h1 { margin:0; font-size:24px; letter-spacing:.03em; }
+  a { color:var(--accent); }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:13px 15px; }
+  .panel h3 { margin:0 0 9px; font-size:14px; font-weight:600; }
+  .small { font-size:12px; color:var(--dim); margin:0; } .small + .small { margin-top:8px; }
+  .gauge { position:relative; height:16px; border-radius:8px; margin:10px 0 4px; background:linear-gradient(90deg, var(--warn) 0 6%, var(--ok) 6% 56%, var(--warn) 56% 80%, var(--bad) 80%); }
+  .gauge i { position:absolute; top:-4px; width:4px; height:24px; margin-left:-2px; border-radius:2px; background:#fff; box-shadow:0 0 0 2px #090c13; left:22%; }
+  .gauge.off { filter:grayscale(1) brightness(.6); }
+  .ends { display:flex; justify-content:space-between; font-size:12px; color:var(--dim); }
+  .nums { display:grid; grid-template-columns:1fr auto; gap:4px 12px; margin-top:10px; font-size:14px; font-variant-numeric:tabular-nums; }
+  .nums span:nth-child(even) { text-align:right; font-weight:600; }
+  .mus { display:grid; grid-template-columns:88px 1fr 50px; gap:6px 10px; align-items:center; font-size:14px; font-variant-numeric:tabular-nums; }
+  .mus div { height:10px; border-radius:5px; background:#0b0f18; position:relative; overflow:hidden; }
+  .mus div i { position:absolute; inset:0 auto 0 0; width:0; border-radius:5px; } .mus span:nth-child(3n) { text-align:right; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:12px; font-size:14px; margin-top:9px; }
+  .row:first-of-type { margin-top:0; }
+  .row input[type=number], select { width:110px; font:inherit; font-size:14px; color:var(--fg); background:#0b0f18; border:1px solid var(--line); border-radius:8px; padding:6px 8px; }
+  select { width:160px; } input[type=range] { max-width:52%; accent-color:var(--accent); }
+  .checks { display:grid; grid-template-columns:1fr 1fr; gap:7px 12px; } label.ck { display:flex; align-items:center; gap:8px; font-size:14px; cursor:pointer; }
+  input[type=checkbox] { width:17px; height:17px; margin:0; accent-color:var(--accent); }
+  .btns { display:flex; gap:8px; flex-wrap:wrap; }
+  table { width:100%; border-collapse:collapse; font-size:13px; font-variant-numeric:tabular-nums; } th { text-align:left; color:var(--dim); font-weight:500; } td,th { padding:4px 0; }
+  td:not(:first-child), th:not(:first-child) { text-align:right; }
+  [hidden] { display:none !important; }
+  @media (max-width:900px) { .wrap { flex-direction:column; align-items:stretch; } aside { flex:none; } .stage { width:100%; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="stagecol"><div class="stage" id="stage">
+    <video id="video" playsinline muted loop></video>
+    <canvas id="gl"></canvas><canvas id="hud"></canvas>
+    <div id="banner" hidden></div>
+    <div id="intro">
+      <h2>LIFT</h2>
+      <p>Place the camera at hip height, side-on, with your whole body in view. A close-fitting top gives the best reading of your lower back.</p>
+      <div class="btns" style="justify-content:center"><button class="big" id="start">Start camera</button><button class="plain" id="pick">Open a video</button></div>
+      <input type="file" id="file" accept="video/*" hidden>
+    </div>
+  </div></div>
+
+  <aside>
+    <h1>X-Ray Mirror: Lift</h1>
+    <p class="small" style="margin-top:-8px"><a href="index.html">Head and hands view</a></p>
+
+    <div class="panel">
+      <h3 id="backtitle">Lower back</h3>
+      <div class="gauge off" id="gauge"><i id="needle"></i></div>
+      <div class="ends"><span>Arched</span><span>Rounded</span></div>
+      <div class="nums">
+        <span>Lower back bend</span><span id="n_flex">–</span>
+        <span>Pelvis tilt from upright</span><span id="n_tilt">–</span>
+        <span>Hip bend</span><span id="n_hip">–</span>
+        <span>Knee bend</span><span id="n_knee">–</span>
+        <span>Load on lowest disc</span><span id="n_disc">–</span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h3>Muscle effort (estimated)</h3>
+      <div class="mus" id="mus"></div>
+    </div>
+
+    <div class="panel">
+      <h3>Set up for me</h3>
+      <div class="btns"><button class="plain" id="cal">Stand tall</button><button class="plain" id="calmax">Full bend</button></div>
+      <p class="small" id="calnote" style="margin:8px 0 10px"></p>
+      <div class="row"><label for="height">Height (cm)</label><input type="number" id="height" min="120" max="230"></div>
+      <div class="row"><label for="mass">Body weight (kg)</label><input type="number" id="mass" min="30" max="250"></div>
+      <div class="row"><label for="load">Weight in hands or on back (kg)</label><input type="number" id="load" min="0" max="500"></div>
+      <div class="row"><label for="strength">Training</label><select id="strength"><option value="1.5">New to lifting</option><option value="2.2">Trained</option><option value="3">Very strong</option></select></div>
+    </div>
+
+    <div class="panel" id="reppanel" hidden>
+      <h3>Repetitions</h3>
+      <table><thead><tr><th>Lift</th><th>Most bend</th><th>Pelvis tuck</th><th>Disc load</th></tr></thead><tbody id="reps"></tbody></table>
+    </div>
+
+    <div class="panel">
+      <h3>View</h3>
+      <div class="checks">
+        <label class="ck"><input type="checkbox" id="L_bones">Bones</label><label class="ck"><input type="checkbox" id="L_muscles">Muscles</label>
+        <label class="ck"><input type="checkbox" id="L_ribs">Rib cage</label><label class="ck"><input type="checkbox" id="L_labels">Labels</label>
+        <label class="ck"><input type="checkbox" id="L_solid">Solid look</label><label class="ck"><input type="checkbox" id="L_sound">Warning sound</label>
+      </div>
+      <div class="row"><label for="dim">Darken the video</label><input type="range" id="dim" min="0" max="0.9" step="0.01"></div>
+      <div class="btns" style="margin-top:10px"><button class="plain" id="other">Open a video</button></div>
+    </div>
+
+    <p class="small">The lower back angle is read from the outline of your back. Muscle effort and disc load are calculated from your position and the weight, without sensors, and leave out speed and bracing. The skeleton is one adult's anatomy fitted to you, not a scan.</p>
+    <p class="small">"Rounded" means close to the end of your range. Studies have not shown that rounding by itself causes back pain. This is not medical advice.</p>
+    <p class="small">Video stays on this computer. Head view created by Hashem Al-Ghaili. Anatomy: BodyParts3D, © The Database Center for Life Science, CC Attribution-Share Alike 2.1 Japan, simplified and re-aligned.</p>
+  </aside>
+</div>
+<script id="meshmeta" type="application/json">/*META*/</script>
+<script id="meshdata" type="application/octet-stream">/*DATA*/</script>
+<script type="module">
+/*CODE*/
+</script>
+</body>
+</html>
