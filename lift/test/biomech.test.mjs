@@ -40,8 +40,24 @@ test("outline tolerates the tracked shoulder and hip being a little off", () => 
   }
 });
 test("zones", () => {
-  assert.equal(B.spineZone(B.rangeFraction(10)), "neutral"); assert.equal(B.spineZone(B.rangeFraction(32)), "rounding");
-  assert.equal(B.spineZone(B.rangeFraction(50)), "extreme"); assert.equal(B.spineZone(B.rangeFraction(-15)), "arched");
+  const set = { neutral: -50 };
+  assert.equal(B.spineZone(10, set), "neutral"); assert.equal(B.spineZone(32, set), "rounding");
+  assert.equal(B.spineZone(50, set), "extreme"); assert.equal(B.spineZone(-15, set), "arched");
+  assert.equal(B.spineZone(50), "rounding", "without set-up the limit sits higher"); assert.equal(B.spineZone(55), "extreme");
+  assert.equal(B.spineZone(40, { max: 40 }), "extreme");
+});
+test("saved good reps set the limit", () => {
+  const good = B.goodLevel([20, 22, 24, 26, 28, 30, 31, 32, 40, 41]); assert.equal(good, 41);
+  assert.equal(B.spineZone(44, { good }), "neutral"); assert.equal(B.spineZone(47, { good }), "rounding"); assert.equal(B.spineZone(51, { good }), "extreme");
+});
+test("the red zone has to be held", () => {
+  const h = new B.ZoneHold(); assert.equal(h.next("extreme", 0.2), "rounding"); assert.equal(h.next("extreme", 0.2), "extreme");
+  h.next("neutral", 0.1); assert.equal(h.next("extreme", 0.2), "rounding");
+});
+test("a person standing behind is not taken for a rounded back", () => {
+  const body = B.readPose(figure({ thigh: 40, shank: 10, lean: 60 })), flat = B.PROFILE_S.map(() => 0.3);
+  assert.equal(B.outlineCheck(body, flat, { bend: 30, cover: 1, rms: 0 }), ""); assert.equal(B.outlineCheck(body, flat, { bend: 77, cover: 1, rms: 0 }), "unclear");
+  const jump = B.PROFILE_S.map(s => s < 0.35 ? 0.3 : 0.5); assert.ok(B.outlineBend(jump).cover < 0.85);
 });
 
 // ---- loads: a stick figure in pixels, 100 px = 1 m ----

@@ -75,6 +75,7 @@ export function backProfile(mask, hip, shoulder, facing) {
   });
 }
 
+const MAX_STEP = 0.03;                    // change in depth between neighbouring samples; 95% of real backs stay under 0.022
 /** Bend of the outline between the top of the glutes and the mid back, from a least-squares arc.
  *  Being a second derivative it ignores small offsets or tilts of the tracked hip-shoulder line.
  *  Returns {bend, rms, cover}; bend is in degrees, + when the back bulges outwards. */
@@ -84,7 +85,7 @@ export function outlineBend(profile, lo = 0.13, hi = 0.57) {
   // An arm or a bar behind the back shows as a jump in depth. Keep the longest run without one.
   let best = [], run = [];
   for (const p of pts) {
-    if (Number.isNaN(p[1]) || (run.length && Math.abs(p[1] - run[run.length - 1][1]) > 0.045)) { if (run.length > best.length) best = run; run = []; }
+    if (Number.isNaN(p[1]) || (run.length && Math.abs(p[1] - run[run.length - 1][1]) > MAX_STEP)) { if (run.length > best.length) best = run; run = []; }
     if (!Number.isNaN(p[1])) run.push(p);
   }
   if (run.length > best.length) best = run;
@@ -121,8 +122,27 @@ export const flexionGuess = lean => clamp(0.35 * lean, 0, 30);
 
 /** Fraction of the available range: 1 = as rounded as this person can go, -1 = as arched. */
 export const rangeFraction = (flexion, maxFlexion = MAX_FLEXION) => flexion >= 0 ? flexion / maxFlexion : flexion / MAX_EXTENSION;
-export function spineZone(fraction) {
-  return fraction <= ZONES.arched ? "arched" : fraction >= ZONES.extreme ? "extreme" : fraction >= ZONES.rounding ? "rounding" : "neutral";
+// Without any set-up, shirts and body shape read as 20 to 50 degrees even in good lifts, so the limit has to sit higher.
+// These three values were set on the labelled deadlifts described in lift/README.md.
+export const UNSET_EXTREME = 52 / MAX_FLEXION;   // fraction of the range
+export const GOOD_MARGIN = 10;                     // degrees
+export const WARN_HOLD = 0.35;                     // seconds
+/** Flexion at which the colours change. me: {neutral, max, good}, each null until the person has set it. */
+export function limits({ neutral = null, max = null, good = null } = {}) {
+  if (good !== null) return { rounding: good + GOOD_MARGIN / 2, extreme: good + GOOD_MARGIN };
+  const top = max || MAX_FLEXION;
+  return { rounding: ZONES.rounding * top, extreme: (neutral === null && !max ? UNSET_EXTREME : ZONES.extreme) * top };
+}
+export function spineZone(flexion, me) {
+  const at = limits(me);
+  return flexion / MAX_EXTENSION <= ZONES.arched ? "arched" : flexion >= at.extreme ? "extreme" : flexion >= at.rounding ? "rounding" : "neutral";
+}
+/** Flexion of a person's own good repetitions: the 90th percentile of what was seen while bent over. */
+export const goodLevel = seen => [...seen].sort((a, b) => a - b)[Math.min(seen.length - 1, Math.floor(seen.length * 0.9))];
+/** The red zone only counts once it has been held, so that a misread moment does not raise it. */
+export class ZoneHold {
+  constructor() { this.time = 0; }
+  next(zone, dt) { this.time = zone === "extreme" ? this.time + dt : 0; return zone === "extreme" && this.time < WARN_HOLD ? "rounding" : zone; }
 }
 
 // ------------------------------ reading a tracked pose ------------------------------
@@ -156,12 +176,14 @@ export function armOverBack(body, profile, lo = 0.13, hi = 0.57) {
   return false;
 }
 
+const MAX_BEND = 45;
 /** Can this frame's outline be trusted? Gives a reason when it cannot. */
 export function outlineCheck(body, profile, fit) {
   if (body.turn > TURN_LIMIT) return "turned";
   if (Number.isNaN(fit.bend) || fit.cover < 0.85) return "hidden";
   if (armOverBack(body, profile)) return "arm";
-  return fit.rms > 0.011 ? "unclear" : "";
+  // More bend than a fully rounded spine can make is something else, usually a person standing behind.
+  return fit.rms > 0.011 || fit.bend > MAX_BEND ? "unclear" : "";
 }
 
 /** The tracked shoulder and hip points lie deeper in the body than the model's joints, more so when the arms reach forward.
@@ -271,7 +293,7 @@ export class RepCounter {
     const flex = (lo, hi) => pick(c.seen.filter(v => v[0] >= lo * c.peakHip && v[0] <= hi * c.peakHip).map(v => v[1]), 0.5);
     const deep = flex(0.88, 1), half = flex(0, 0.75);
     const rep = { kind: c.peakKnee > 80 ? "squat" : "hinge", peakHip: c.peakHip, peakKnee: c.peakKnee, compression: c.compression, seen: c.seen.length / c.n,
-                  flexion: pick(c.seen.map(v => v[1]), 0.9), worst: pick(c.seen.map(v => v[2]), 0.9), tuck: deep === null || half === null ? 0 : Math.max(0, deep - half) };
+                  flexion: pick(c.seen.map(v => v[1]), 0.9), tuck: deep === null || half === null ? 0 : Math.max(0, deep - half) };
     this.reps.push(rep); return rep;
   }
 }

@@ -9,7 +9,7 @@ const MODEL_STATURE = 171.9, MODEL_CHAIN = 50.1 + 42.1 + 39.7;       // cm: whol
 
 // ------------------------------ settings ------------------------------
 const DEFAULTS = { bones: true, muscles: true, ribs: true, labels: false, solid: false, sound: false, dim: 0.45,
-                   height: 175, mass: 75, load: 20, strength: B.STRENGTH.new, neutral: null, max: null };
+                   height: 175, mass: 75, load: 20, strength: B.STRENGTH.new, neutral: null, max: null, good: null };
 const S = { ...DEFAULTS };
 try { Object.assign(S, JSON.parse(localStorage.getItem("xr_lift") || "{}")); } catch (e) {}
 const save = () => { try { localStorage.setItem("xr_lift", JSON.stringify(S)); } catch (e) {} };
@@ -23,9 +23,12 @@ for (const k of ["height", "mass", "load", "strength"]) {
 }
 $("dim").value = S.dim; $("dim").oninput = e => { S.dim = +e.target.value; save(); };
 function calNote() {
-  $("calnote").textContent = S.neutral === null
-    ? "Press Stand tall, then stand side-on with arms crossed on your chest. Until then an average back is used."
-    : "Upright position saved." + (S.max ? " Your full bend is " + Math.round(S.max) + "°." : " For your own limit, press Full bend and bend forward as far as is comfortable, arms hanging.");
+  $("calnote").textContent = S.good !== null
+    ? "Good reps saved. You are warned when your back is " + B.GOOD_MARGIN + "° rounder than in those. Press Good reps again if you change your top or your lift."
+    : (S.neutral === null ? "" : "Upright position saved. ") + (S.max ? "Your full bend is " + Math.round(S.max) + "°. " : "") +
+      "For the most reliable warning, press Good reps and do three light reps with the back position you want to keep.";
+  const at = B.limits(S), spot = v => B.clamp(22 + v / (S.max || B.MAX_FLEXION) * 78, 0, 100) + "%";
+  $("gauge").style.setProperty("--amber", spot(at.rounding)); $("gauge").style.setProperty("--red", spot(at.extreme));
 }
 calNote();
 
@@ -147,7 +150,7 @@ function poseSkeleton(body, trunk, k) {
 // ------------------------------ analysis of one frame ------------------------------
 const track = {};
 function resetTracking() {
-  Object.assign(track, { filters: null, bend: new B.Steady(7, 0.1), scale: new B.Steady(61, 0.5), effort: {}, facing: 0, flexion: 0, shift: { shoulder: 0.1, hip: 0.04 }, hiddenFor: 0, alarmFor: 0, reps: new B.RepCounter(), cal: null });
+  Object.assign(track, { filters: null, bend: new B.Steady(7, 0.1), scale: new B.Steady(61, 0.5), effort: {}, facing: 0, flexion: 0, shift: { shoulder: 0.1, hip: 0.04 }, hiddenFor: 0, hold: new B.ZoneHold(), reps: new B.RepCounter(), cal: null });
   $("reps").textContent = ""; $("reppanel").hidden = true;
 }
 resetTracking();
@@ -171,28 +174,35 @@ function analyse(landmarks, mask, tw, th, dt) {
   const pxPerM = track.scale.next(body.trunk + len(leg.hip, leg.knee) + len(leg.knee, leg.ankle), dt) / (S.height / 100 * MODEL_CHAIN / MODEL_STATURE);
   const load = B.loads(RIG, body, trunk, angles, { pxPerM, mass: S.mass, load: S.load, strength: S.strength });
   for (const k in load.effort) track.effort[k] = (track.effort[k] || 0) + (load.effort[k] - (track.effort[k] || 0)) * (1 - Math.exp(-dt / 0.15));
-  const zone = measured ? B.spineZone(fraction) : "unknown";
-  track.alarmFor = zone === "extreme" ? track.alarmFor + dt : 0;
+  const zone = track.hold.next(measured ? B.spineZone(flexion, S) : "unknown", dt);
   const rep = track.reps.next({ ...angles, flexion, fraction, measured, compression: load.compression });
   return { body, profile, fit, why, measured, flexion, fraction, zone, trunk, angles, load, rep, lean };
 }
 
 // ------------------------------ guided set-up ------------------------------
-$("cal").onclick = () => startCal("neutral"); $("calmax").onclick = () => startCal("max");
+$("cal").onclick = () => startCal("neutral"); $("calmax").onclick = () => startCal("max"); $("calgood").onclick = () => startCal("good");
 function startCal(kind) {
   if (!running) { $("calnote").textContent = "Start the camera or open a video first."; return; }
-  track.cal = { kind, wait: video.srcObject ? 5 : 0, got: [], time: 0, beeped: 6 };
+  track.cal = { kind, wait: video.srcObject ? 5 : 0, got: [], time: 0, beeped: 6, reps: 0 };
 }
 function stepCal(r, dt) {
   const c = track.cal; if (!c) return null;
-  if (c.wait > 0) { c.wait -= dt; const n = Math.ceil(c.wait); if (n < c.beeped) { c.beeped = n; beep(520, 0.08); } return (c.kind === "max" ? "Bend forward in " : "Stand tall, arms crossed, in ") + Math.max(1, n); }
+  if (c.wait > 0) { c.wait -= dt; const n = Math.ceil(c.wait); if (n < c.beeped) { c.beeped = n; beep(520, 0.08); } return { max: "Bend forward in ", neutral: "Stand tall, arms crossed, in ", good: "Start your good reps in " }[c.kind] + Math.max(1, n); }
   c.time += dt;
+  if (c.kind === "good") {
+    if (!r.why && r.angles.hipFlexion > 45) c.got.push(r.flexion);
+    if (r.rep) c.reps++;
+    if (c.reps < 3 && c.time < 45) return "Good rep " + (c.reps + 1) + " of 3";
+    track.cal = null;
+    if (c.got.length < 10) { $("calnote").textContent = "Could not see your back clearly in those reps. Turn side-on and try again."; beep(220, 0.4); return null; }
+    S.good = B.goodLevel(c.got); save(); calNote(); beep(880, 0.25); return null;
+  }
   if (!r.why && (c.kind === "max" ? r.lean > 40 : r.lean < 20)) c.got.push(c.kind === "max" ? B.flexionFromBend(r.fit.bend, S.neutral === null ? undefined : S.neutral) : r.fit.bend);
   if (c.got.length >= 25 || c.time > 12) {
     track.cal = null; c.got.sort((a, b) => a - b);
     if (c.got.length < 10) { $("calnote").textContent = "Could not see your back clearly. Turn side-on, keep your arms in front, and try again."; beep(220, 0.4); return null; }
-    if (c.kind === "max") S.max = B.clamp(c.got[Math.floor(c.got.length * 0.8)], 35, 75);
-    else { S.neutral = c.got[c.got.length >> 1]; S.max = null; track.bend.reset(); }
+    if (c.kind === "max") { S.max = B.clamp(c.got[Math.floor(c.got.length * 0.8)], 35, 75); S.good = null; }
+    else { S.neutral = c.got[c.got.length >> 1]; S.max = S.good = null; track.bend.reset(); }
     save(); calNote(); beep(880, 0.25); return null;
   }
   return c.kind === "max" ? "Hold the full bend" : "Hold still";
@@ -201,7 +211,7 @@ function stepCal(r, dt) {
 // ------------------------------ what the person sees ------------------------------
 const ZONE = { neutral: ["Lower back close to neutral", "ok"], rounding: ["Lower back is rounding", "warn"],
                extreme: ["Lower back near its limit. Reset your back", "bad"], arched: ["Lower back strongly arched", "warn"] };
-const WHY = { turned: "Turn side-on to the camera", arm: "Arm is hiding your lower back", hidden: "Lower back is not visible", unclear: "Lower back outline is unclear" };
+const WHY = { turned: "Turn side-on to the camera", arm: "Arm is hiding your lower back", hidden: "Lower back is not visible", unclear: "Lower back outline is unclear. Keep the space behind you empty" };
 const ZONE_COLOR = { neutral: "#57d98a", rounding: "#ffc24b", extreme: "#ff5d73", arched: "#ffc24b", unknown: "#8b95b2" };
 let lastBeep = 0, textAt = 0;
 function banner(text, cls) { const b = $("banner"); b.hidden = !text; if (b.textContent !== text) b.textContent = text; b.className = cls || ""; }
@@ -210,8 +220,9 @@ function show(r, dt, now, k) {
   const calText = stepCal(r, dt);
   if (calText) banner(calText, "");
   else if (!r.measured) banner(WHY[r.why], "");
+  else if (S.good !== null && r.zone === "extreme") banner("Rounder than your good reps. Reset your back", "bad");
   else banner(...ZONE[r.zone]);
-  if (S.sound && track.alarmFor > 0.25 && now - lastBeep > 700) { beep(330, 0.25); lastBeep = now; }
+  if (S.sound && r.zone === "extreme" && now - lastBeep > 700) { beep(330, 0.25); lastBeep = now; }
 
   poseSkeleton(r.body, r.trunk, k);
   for (const { mat, name, layer } of meshes) {
@@ -245,7 +256,7 @@ function addRep(rep) {
   $("reppanel").hidden = false;
   const tr = document.createElement("tr"), n = track.reps.reps.length, seen = rep.seen > 0.4;
   const cells = [n + ". " + (rep.kind === "squat" ? "Squat" : "Hinge"), seen ? Math.round(rep.flexion) + "°" : "not seen", seen ? (rep.tuck > B.TUCK_LIMIT ? Math.round(rep.tuck) + "°" : "no") : "–", Math.round(rep.compression / 98.1) * 10 + " kg"];
-  cells.forEach((t, i) => { const td = document.createElement("td"); td.textContent = t; if (seen && ((i === 1 && Math.abs(rep.worst) >= B.ZONES.extreme) || (i === 2 && rep.tuck > B.TUCK_LIMIT))) td.style.color = "var(--warn)"; tr.append(td); });
+  cells.forEach((t, i) => { const td = document.createElement("td"); td.textContent = t; if (seen && ((i === 1 && ["extreme", "arched"].includes(B.spineZone(rep.flexion, S))) || (i === 2 && rep.tuck > B.TUCK_LIMIT))) td.style.color = "var(--warn)"; tr.append(td); });
   $("reps").prepend(tr); while ($("reps").children.length > 12) $("reps").lastChild.remove();
 }
 
@@ -291,8 +302,8 @@ function loop() {
     if (video.currentTime < last - 0.5) { track.filters = null; track.bend.reset(); }          // the clip started again
     last = video.currentTime;
     const now = performance.now(), dt = B.clamp((now - lastNow) / 1000, 0.005, 0.25); lastNow = now;
-    const f = Math.min(1, 768 / Math.max(video.videoWidth, video.videoHeight));
-    small.width = Math.round(video.videoWidth * f); small.height = Math.round(video.videoHeight * f);
+    const f = Math.min(1, 768 / Math.max(video.videoWidth, video.videoHeight));          // the tracker aborts on widths that 4 does not divide
+    small.width = Math.round(video.videoWidth * f / 4) * 4; small.height = Math.round(video.videoHeight * f);
     const sg = small.getContext("2d"); sg.drawImage(video, 0, 0, small.width, small.height);
     video.style.filter = "brightness(" + (1 - S.dim) + ")";
     let result;
